@@ -1,11 +1,18 @@
 {
   "manifest_version": 3,
   "name": "YouTube Shorts Controller",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Control your YouTube Shorts feed using videos from your own playlist.",
   "permissions": [
-    "storage"
+    "storage",
+    "identity"
   ],
+  "oauth2": {
+    "client_id": "316695567225-bsgtvfmhuktmfdt0qd3hcp7j4jo29dkj.apps.googleusercontent.com",
+    "scopes": [
+      "https://www.googleapis.com/auth/youtube.readonly"
+    ]
+  },
   "background": {
     "service_worker": "scripts/background.js"
   },
