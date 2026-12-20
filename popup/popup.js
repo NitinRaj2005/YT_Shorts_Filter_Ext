@@ -4,25 +4,36 @@ const helpText = document.getElementById("helpText");
 const googleButton = document.getElementById("googleButton");
 const accountStatus = document.getElementById("accountStatus");
 const authMessage = document.getElementById("authMessage");
+const playlistSection = document.getElementById("playlistSection");
+const playlistSelect = document.getElementById("playlistSelect");
+const refreshPlaylistsButton = document.getElementById("refreshPlaylists");
+const savePlaylistButton = document.getElementById("savePlaylist");
+const playlistMessage = document.getElementById("playlistMessage");
+
+let playlists = [];
 
 async function loadSettings() {
-  const { isEnabled = false, isGoogleConnected = false } =
-    await chrome.storage.local.get({
-      isEnabled: false,
-      isGoogleConnected: false
-    });
+  const settings = await chrome.storage.local.get({
+    isEnabled: false,
+    isGoogleConnected: false,
+    selectedPlaylistId: "",
+    selectedPlaylistTitle: ""
+  });
 
-  renderState(isEnabled);
-  renderGoogleState(isGoogleConnected);
+  renderState(settings.isEnabled);
+  renderGoogleState(settings.isGoogleConnected);
+  if (settings.isGoogleConnected) {
+    playlistSection.hidden = false;
+    await loadPlaylists(settings.selectedPlaylistId);
+  }
 }
 
 function renderState(isEnabled) {
   enableToggle.checked = isEnabled;
   statusText.textContent = isEnabled ? "ON" : "OFF";
   statusText.classList.toggle("enabled", isEnabled);
-
   helpText.textContent = isEnabled
-    ? "Controller is enabled. Playlist filtering will be added in the next stages."
+    ? "Controller is enabled. Playlist filtering will use your saved playlist."
     : "Controller is disabled. YouTube will work normally.";
 }
 
@@ -31,13 +42,146 @@ function renderGoogleState(isConnected) {
   accountStatus.classList.toggle("connected", isConnected);
   googleButton.textContent = isConnected ? "Disconnect" : "Connect Google";
   authMessage.textContent = isConnected
-    ? "Google account connected. Playlist selection is the next step."
+    ? "Google account connected. Choose your Shorts playlist below."
     : "Connect the Google account that owns your YouTube playlist.";
+  playlistSection.hidden = !isConnected;
+}
+
+function setPlaylistMessage(message, type = "") {
+  playlistMessage.textContent = message;
+  playlistMessage.className = "playlist-message";
+  if (type) playlistMessage.classList.add(type);
+}
+
+async function getGoogleToken(interactive = false) {
+  const result = await chrome.identity.getAuthToken({ interactive });
+  if (!result || !result.token) {
+    throw new Error("Google sign-in is required. Please connect your account again.");
+  }
+  return result.token;
+}
+
+async function youtubeGet(endpoint, params, token) {
+  const url = new URL(`https://www.googleapis.com/youtube/v3/${endpoint}`);
+  Object.entries(params).forEach(([key, value]) => {
+    if (value !== undefined && value !== null && value !== "") {
+      url.searchParams.set(key, value);
+    }
+  });
+
+  const response = await fetch(url, {
+    headers: { Authorization: `Bearer ${token}` }
+  });
+  const data = await response.json().catch(() => ({}));
+
+  if (!response.ok) {
+    if (response.status === 401) {
+      await chrome.identity.removeCachedAuthToken({ token }).catch(() => {});
+    }
+    throw new Error(data.error?.message || `YouTube API request failed (${response.status}).`);
+  }
+  return data;
+}
+
+async function connectGoogleAccount() {
+  const token = await getGoogleToken(true);
+  const data = await youtubeGet("channels", { part: "id", mine: "true" }, token);
+
+  if (!Array.isArray(data.items)) {
+    throw new Error("No YouTube channel was found for this Google account.");
+  }
+
+  await chrome.storage.local.set({ isGoogleConnected: true });
+  renderGoogleState(true);
+  authMessage.textContent = "Google account connected. Loading your playlists…";
+  await loadPlaylists();
+}
+
+async function disconnectGoogleAccount() {
+  const token = await getGoogleToken(false).catch(() => null);
+  if (token) {
+    await chrome.identity.removeCachedAuthToken({ token }).catch(() => {});
+  }
+
+  await chrome.storage.local.set({
+    isGoogleConnected: false,
+    selectedPlaylistId: "",
+    selectedPlaylistTitle: "",
+    selectedVideoIds: []
+  });
+  playlists = [];
+  renderGoogleState(false);
+  setPlaylistMessage("");
+  authMessage.textContent = "Google account disconnected.";
+}
+
+async function loadPlaylists(preferredPlaylistId = "") {
+  playlistSection.hidden = false;
+  playlistSelect.innerHTML = '<option value="">Loading playlists…</option>';
+  playlistSelect.disabled = true;
+  savePlaylistButton.disabled = true;
+  refreshPlaylistsButton.disabled = true;
+  setPlaylistMessage("Fetching your YouTube playlists…");
+
+  try {
+    const token = await getGoogleToken(false);
+    const allPlaylists = [];
+    let pageToken = "";
+
+    do {
+      const data = await youtubeGet("playlists", {
+        part: "snippet,contentDetails",
+        mine: "true",
+        maxResults: 50,
+        pageToken
+      }, token);
+
+      allPlaylists.push(...(data.items || []));
+      pageToken = data.nextPageToken || "";
+    } while (pageToken);
+
+    playlists = allPlaylists;
+    playlistSelect.innerHTML = "";
+
+    if (playlists.length === 0) {
+      playlistSelect.innerHTML = '<option value="">No playlists found</option>';
+      setPlaylistMessage("No playlists were found on this YouTube account.");
+      return;
+    }
+
+    playlists.forEach((playlist) => {
+      const option = document.createElement("option");
+      option.value = playlist.id;
+      option.textContent = `${playlist.snippet.title} (${playlist.contentDetails?.itemCount ?? 0} videos)`;
+      playlistSelect.appendChild(option);
+    });
+
+    const stored = await chrome.storage.local.get("selectedPlaylistId");
+    const selectedId = preferredPlaylistId || stored.selectedPlaylistId || "";
+    if (playlists.some((playlist) => playlist.id === selectedId)) {
+      playlistSelect.value = selectedId;
+    }
+
+    const selected = playlists.find((playlist) => playlist.id === playlistSelect.value);
+    if (selected) {
+      savePlaylistButton.disabled = false;
+      setPlaylistMessage(
+        selected.id === selectedId ? "Your previously saved playlist is selected." : "Select a playlist and save it."
+      );
+    } else {
+      setPlaylistMessage("Select a playlist and click Save playlist.");
+    }
+  } catch (error) {
+    console.error("Could not load YouTube playlists:", error);
+    setPlaylistMessage(error.message || "Could not load playlists. Try reconnecting Google.", "error");
+  } finally {
+    playlistSelect.disabled = false;
+    refreshPlaylistsButton.disabled = false;
+  }
 }
 
 enableToggle.addEventListener("change", async () => {
   const isEnabled = enableToggle.checked;
-
   try {
     await chrome.storage.local.set({ isEnabled });
     renderState(isEnabled);
@@ -47,45 +191,6 @@ enableToggle.addEventListener("change", async () => {
     helpText.textContent = "Unable to save the setting. Please try again.";
   }
 });
-
-async function connectGoogleAccount() {
-  const token = await chrome.identity.getAuthToken({ interactive: true });
-
-  if (!token || !token.token) {
-    throw new Error("Google did not return an access token.");
-  }
-
-  const response = await fetch(
-    "https://www.googleapis.com/youtube/v3/channels?part=id&mine=true",
-    { headers: { Authorization: `Bearer ${token.token}` } }
-  );
-
-  if (!response.ok) {
-    const details = await response.json().catch(() => ({}));
-    throw new Error(details.error?.message || "Could not verify YouTube access.");
-  }
-
-  const data = await response.json();
-  if (!Array.isArray(data.items)) {
-    throw new Error("No YouTube channel was found for this Google account.");
-  }
-
-  await chrome.storage.local.set({ isGoogleConnected: true });
-  renderGoogleState(true);
-  authMessage.textContent = "Google account verified. You can now access your YouTube playlists.";
-}
-
-async function disconnectGoogleAccount() {
-  const token = await chrome.identity.getAuthToken({ interactive: false })
-    .catch(() => null);
-
-  if (token?.token) {
-    await chrome.identity.removeCachedAuthToken({ token: token.token });
-  }
-
-  await chrome.storage.local.set({ isGoogleConnected: false });
-  renderGoogleState(false);
-}
 
 googleButton.addEventListener("click", async () => {
   googleButton.disabled = true;
@@ -106,6 +211,36 @@ googleButton.addEventListener("click", async () => {
   } finally {
     googleButton.disabled = false;
   }
+});
+
+playlistSelect.addEventListener("change", () => {
+  savePlaylistButton.disabled = !playlistSelect.value;
+  setPlaylistMessage("Click Save playlist to confirm your selection.");
+});
+
+savePlaylistButton.addEventListener("click", async () => {
+  const selected = playlists.find((playlist) => playlist.id === playlistSelect.value);
+  if (!selected) return;
+
+  savePlaylistButton.disabled = true;
+  try {
+    await chrome.storage.local.set({
+      selectedPlaylistId: selected.id,
+      selectedPlaylistTitle: selected.snippet.title
+    });
+    setPlaylistMessage(`Saved: ${selected.snippet.title}`, "success");
+  } catch (error) {
+    console.error("Could not save playlist:", error);
+    setPlaylistMessage("Could not save this playlist. Please try again.", "error");
+  } finally {
+    savePlaylistButton.disabled = !playlistSelect.value;
+  }
+});
+
+refreshPlaylistsButton.addEventListener("click", async () => {
+  const { selectedPlaylistId = "" } =
+    await chrome.storage.local.get({ selectedPlaylistId: "" });
+  await loadPlaylists(selectedPlaylistId);
 });
 
 loadSettings().catch((error) => {
