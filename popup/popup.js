@@ -223,12 +223,36 @@ savePlaylistButton.addEventListener("click", async () => {
   if (!selected) return;
 
   savePlaylistButton.disabled = true;
+  setPlaylistMessage("Saving playlist and loading its videos…");
   try {
+    const token = await getGoogleToken(false);
+    const videoIds = [];
+    let pageToken = "";
+
+    do {
+      const data = await youtubeGet("playlistItems", {
+        part: "contentDetails",
+        playlistId: selected.id,
+        maxResults: 50,
+        pageToken
+      }, token);
+
+      for (const item of data.items || []) {
+        const videoId = item.contentDetails?.videoId;
+        if (videoId) videoIds.push(videoId);
+      }
+      pageToken = data.nextPageToken || "";
+    } while (pageToken);
+
     await chrome.storage.local.set({
       selectedPlaylistId: selected.id,
-      selectedPlaylistTitle: selected.snippet.title
+      selectedPlaylistTitle: selected.snippet.title,
+      selectedVideoIds: videoIds
     });
-    setPlaylistMessage(`Saved: ${selected.snippet.title}`, "success");
+    setPlaylistMessage(
+      `Saved: ${selected.snippet.title} · ${videoIds.length} videos loaded.`,
+      "success"
+    );
   } catch (error) {
     console.error("Could not save playlist:", error);
     setPlaylistMessage("Could not save this playlist. Please try again.", "error");
