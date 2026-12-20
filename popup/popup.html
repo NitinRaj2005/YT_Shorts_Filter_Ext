@@ -31,9 +31,20 @@
       Turn it on to use your selected playlist as your Shorts feed.
     </p>
 
+    <section class="account-card" aria-live="polite">
+      <div class="account-info">
+        <p class="eyebrow">GOOGLE ACCOUNT</p>
+        <p id="accountStatus" class="account-status">Not connected</p>
+      </div>
+      <button id="googleButton" class="google-button" type="button">Connect Google</button>
+    </section>
+    <p id="authMessage" class="auth-message">
+      Connect the Google account that owns your YouTube playlist.
+    </p>
+
     <footer class="footer">
       <span class="status-dot"></span>
-      <span>Stage 1 · Extension setup</span>
+      <span>Stage 2 · Google authentication</span>
     </footer>
   </main>
   <script src="popup.js"></script>
