@@ -1,9 +1,8 @@
 let isControllerEnabled = false;
-let allowedVideoIds = new Set();
-let lastHandledVideoId = "";
-let skipAttempts = 0;
-let skipInProgress = false;
-let lastSkipTime = 0;
+let playlistVideoIds = [];
+let lastAllowedIndex = -1;
+let isNavigatingToPlaylist = false;
+let lastSeenVideoId = "";
 
 async function readControllerState() {
   const settings = await chrome.storage.local.get({
@@ -12,12 +11,18 @@ async function readControllerState() {
   });
 
   isControllerEnabled = settings.isEnabled === true;
-  allowedVideoIds = new Set(
-    Array.isArray(settings.selectedVideoIds) ? settings.selectedVideoIds : []
+  playlistVideoIds = Array.isArray(settings.selectedVideoIds)
+    ? settings.selectedVideoIds.filter((id) => typeof id === "string" && id.length > 0)
+    : [];
+
+  console.log(
+    "[Shorts Controller] State:",
+    isControllerEnabled ? "ON" : "OFF",
+    "| Playlist videos:",
+    playlistVideoIds.length
   );
 
-  console.log("[Shorts Controller] State:", isControllerEnabled ? "ON" : "OFF");
-  checkCurrentShort();
+  enforcePlaylistFeed();
 }
 
 chrome.storage.onChanged.addListener((changes, areaName) => {
@@ -30,11 +35,14 @@ chrome.storage.onChanged.addListener((changes, areaName) => {
 
   if (changes.selectedVideoIds) {
     const ids = changes.selectedVideoIds.newValue;
-    allowedVideoIds = new Set(Array.isArray(ids) ? ids : []);
-    console.log("[Shorts Controller] Allowed videos updated:", allowedVideoIds.size);
+    playlistVideoIds = Array.isArray(ids)
+      ? ids.filter((id) => typeof id === "string" && id.length > 0)
+      : [];
+    lastAllowedIndex = -1;
+    console.log("[Shorts Controller] Playlist updated:", playlistVideoIds.length, "videos");
   }
 
-  checkCurrentShort();
+  enforcePlaylistFeed();
 });
 
 function getCurrentShortId() {
@@ -42,80 +50,82 @@ function getCurrentShortId() {
   return match ? match[1] : "";
 }
 
-function findNextButton() {
-  return document.querySelector(
-    "ytd-shorts #navigation-button-down button, " +
-    "ytd-reel-video-renderer[is-active] #navigation-button-down button, " +
-    "#navigation-button-down button"
-  );
-}
-
-function skipCurrentShort(videoId) {
-  if (skipInProgress || skipAttempts >= 4) return;
-
-  const now = Date.now();
-  if (now - lastSkipTime < 900) return;
-
-  const nextButton = findNextButton();
-  if (!nextButton) return;
-
-  skipInProgress = true;
-  skipAttempts += 1;
-  lastSkipTime = now;
-
-  console.log(
-    `[Shorts Controller] Skipping video ${videoId} (attempt ${skipAttempts})`
-  );
-  nextButton.click();
-
-  window.setTimeout(() => {
-    skipInProgress = false;
-    const currentId = getCurrentShortId();
-
-    if (currentId && currentId !== videoId) {
-      lastHandledVideoId = "";
-      skipAttempts = 0;
-      checkCurrentShort();
-    } else if (currentId === videoId && skipAttempts < 4) {
-      // YouTube may still be updating its Shorts player. The next poll retries.
-      lastSkipTime = 0;
-    } else if (skipAttempts >= 4) {
-      console.warn("[Shorts Controller] Could not move past this video. You can scroll manually.");
-    }
-  }, 1100);
-}
-
-function checkCurrentShort() {
-  const videoId = getCurrentShortId();
-
-  if (!videoId) {
-    lastHandledVideoId = "";
-    skipAttempts = 0;
+function goToPlaylistIndex(index, reason = "playlist navigation") {
+  if (!isControllerEnabled || playlistVideoIds.length === 0 || isNavigatingToPlaylist) {
     return;
   }
 
-  if (videoId !== lastHandledVideoId) {
-    lastHandledVideoId = videoId;
-    skipAttempts = 0;
-  }
+  const safeIndex = ((index % playlistVideoIds.length) + playlistVideoIds.length) % playlistVideoIds.length;
+  const nextVideoId = playlistVideoIds[safeIndex];
+  const currentVideoId = getCurrentShortId();
 
-  if (!isControllerEnabled || allowedVideoIds.size === 0) return;
-  if (allowedVideoIds.has(videoId)) return;
+  if (!nextVideoId) return;
 
-  skipCurrentShort(videoId);
+  lastAllowedIndex = safeIndex;
+  if (currentVideoId === nextVideoId) return;
+
+  isNavigatingToPlaylist = true;
+  console.log("[Shorts Controller] Opening playlist video:", nextVideoId, "|", reason);
+  window.location.assign(`https://www.youtube.com/shorts/${nextVideoId}`);
 }
 
-// YouTube is a single-page app, so the URL can change without a page reload.
-window.setInterval(checkCurrentShort, 700);
+function enforcePlaylistFeed() {
+  if (!isControllerEnabled || playlistVideoIds.length === 0) {
+    isNavigatingToPlaylist = false;
+    lastSeenVideoId = getCurrentShortId();
+    return;
+  }
 
-const shortsObserver = new MutationObserver(() => {
-  checkCurrentShort();
-});
+  const currentVideoId = getCurrentShortId();
+  if (!currentVideoId) return;
 
-shortsObserver.observe(document.documentElement, {
-  childList: true,
-  subtree: true
-});
+  const currentIndex = playlistVideoIds.indexOf(currentVideoId);
+
+  if (currentIndex !== -1) {
+    lastAllowedIndex = currentIndex;
+    lastSeenVideoId = currentVideoId;
+    isNavigatingToPlaylist = false;
+    return;
+  }
+
+  // If the user scrolls/swipes into a random Short, move to the next
+  // playlist item instead of waiting for that item to appear in YouTube's feed.
+  const nextIndex = lastAllowedIndex === -1 ? 0 : lastAllowedIndex + 1;
+  lastSeenVideoId = currentVideoId;
+  goToPlaylistIndex(nextIndex, "outside selected playlist");
+}
+
+function handlePlaylistNext(event) {
+  if (!isControllerEnabled || playlistVideoIds.length === 0) return;
+
+  const target = event.target instanceof Element ? event.target : null;
+  const nextButton = target?.closest(
+    "#navigation-button-down button, " +
+    "#navigation-button-down [role='button'], " +
+    "ytd-shorts-navigation-button[direction='down'] button"
+  );
+
+  if (!nextButton) return;
+
+  event.preventDefault();
+  event.stopPropagation();
+  event.stopImmediatePropagation();
+
+  const nextIndex = lastAllowedIndex === -1 ? 0 : lastAllowedIndex + 1;
+  goToPlaylistIndex(nextIndex, "Next button");
+}
+
+// Intercept YouTube's Next button so it opens the next saved playlist video.
+document.addEventListener("click", handlePlaylistNext, true);
+
+// Also monitor URL changes so swipe/scroll navigation cannot escape the playlist.
+window.setInterval(() => {
+  const currentVideoId = getCurrentShortId();
+  if (currentVideoId !== lastSeenVideoId) {
+    lastSeenVideoId = currentVideoId;
+    enforcePlaylistFeed();
+  }
+}, 250);
 
 readControllerState().catch((error) => {
   console.error("[Shorts Controller] Could not read settings:", error);
