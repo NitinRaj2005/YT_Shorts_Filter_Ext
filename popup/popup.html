@@ -42,9 +42,25 @@
       Connect the Google account that owns your YouTube playlist.
     </p>
 
+    <section id="playlistSection" class="playlist-section" hidden>
+      <div class="section-heading">
+        <div>
+          <p class="eyebrow">YOUR YOUTUBE PLAYLISTS</p>
+          <p class="section-description">Choose the playlist that should control your Shorts feed.</p>
+        </div>
+        <button id="refreshPlaylists" class="icon-button" type="button" aria-label="Refresh playlists" title="Refresh playlists">↻</button>
+      </div>
+      <label class="playlist-label" for="playlistSelect">Select a playlist</label>
+      <select id="playlistSelect">
+        <option value="">Loading playlists…</option>
+      </select>
+      <button id="savePlaylist" class="save-button" type="button" disabled>Save playlist</button>
+      <p id="playlistMessage" class="playlist-message" aria-live="polite"></p>
+    </section>
+
     <footer class="footer">
       <span class="status-dot"></span>
-      <span>Stage 2 · Google authentication</span>
+      <span>Stage 3 · Playlist integration</span>
     </footer>
   </main>
   <script src="popup.js"></script>
