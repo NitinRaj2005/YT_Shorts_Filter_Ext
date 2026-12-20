@@ -33,7 +33,7 @@ function renderState(isEnabled) {
   statusText.textContent = isEnabled ? "ON" : "OFF";
   statusText.classList.toggle("enabled", isEnabled);
   helpText.textContent = isEnabled
-    ? "Controller is enabled. Playlist filtering will use your saved playlist."
+    ? "Only videos classified as Shorts from your saved playlist will play."
     : "Controller is disabled. YouTube will work normally.";
 }
 
@@ -83,6 +83,40 @@ async function youtubeGet(endpoint, params, token) {
   return data;
 }
 
+function durationToSeconds(duration) {
+  const match = duration?.match(/^PT(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?$/);
+  if (!match) return Number.POSITIVE_INFINITY;
+
+  const hours = Number(match[1] || 0);
+  const minutes = Number(match[2] || 0);
+  const seconds = Number(match[3] || 0);
+  return hours * 3600 + minutes * 60 + seconds;
+}
+
+async function getPlaylistShortIds(videoIds, token) {
+  const shortIds = [];
+
+  // YouTube Data API accepts up to 50 video IDs per videos.list request.
+  for (let start = 0; start < videoIds.length; start += 50) {
+    const batch = videoIds.slice(start, start + 50);
+    const data = await youtubeGet("videos", {
+      part: "contentDetails",
+      id: batch.join(",")
+    }, token);
+
+    for (const video of data.items || []) {
+      const duration = durationToSeconds(video.contentDetails?.duration);
+      // YouTube Shorts can be up to 3 minutes. Duration is a practical filter,
+      // but the public Data API does not expose a definitive Shorts flag.
+      if (duration > 0 && duration <= 180) {
+        shortIds.push(video.id);
+      }
+    }
+  }
+
+  return shortIds;
+}
+
 async function connectGoogleAccount() {
   const token = await getGoogleToken(true);
   const data = await youtubeGet("channels", { part: "id", mine: "true" }, token);
@@ -107,7 +141,8 @@ async function disconnectGoogleAccount() {
     isGoogleConnected: false,
     selectedPlaylistId: "",
     selectedPlaylistTitle: "",
-    selectedVideoIds: []
+    selectedVideoIds: [],
+    selectedPlaylistVideoIds: []
   });
   playlists = [];
   renderGoogleState(false);
@@ -215,7 +250,7 @@ googleButton.addEventListener("click", async () => {
 
 playlistSelect.addEventListener("change", () => {
   savePlaylistButton.disabled = !playlistSelect.value;
-  setPlaylistMessage("Click Save playlist to confirm your selection.");
+  setPlaylistMessage("Click Save playlist to find Shorts in this playlist.");
 });
 
 savePlaylistButton.addEventListener("click", async () => {
@@ -223,10 +258,10 @@ savePlaylistButton.addEventListener("click", async () => {
   if (!selected) return;
 
   savePlaylistButton.disabled = true;
-  setPlaylistMessage("Saving playlist and loading its videos…");
+  setPlaylistMessage("Loading playlist videos and checking their duration…");
   try {
     const token = await getGoogleToken(false);
-    const videoIds = [];
+    const allVideoIds = [];
     let pageToken = "";
 
     do {
@@ -239,23 +274,28 @@ savePlaylistButton.addEventListener("click", async () => {
 
       for (const item of data.items || []) {
         const videoId = item.contentDetails?.videoId;
-        if (videoId) videoIds.push(videoId);
+        if (videoId) allVideoIds.push(videoId);
       }
       pageToken = data.nextPageToken || "";
     } while (pageToken);
 
+    const shortVideoIds = await getPlaylistShortIds(allVideoIds, token);
+
     await chrome.storage.local.set({
       selectedPlaylistId: selected.id,
       selectedPlaylistTitle: selected.snippet.title,
-      selectedVideoIds: videoIds
+      selectedPlaylistVideoIds: allVideoIds,
+      selectedVideoIds: shortVideoIds
     });
+
+    const excludedCount = allVideoIds.length - shortVideoIds.length;
     setPlaylistMessage(
-      `Saved: ${selected.snippet.title} · ${videoIds.length} videos loaded.`,
+      `Saved: ${selected.snippet.title} · ${shortVideoIds.length} videos (up to 3 min) kept; ${excludedCount} longer/unavailable videos excluded.`,
       "success"
     );
   } catch (error) {
     console.error("Could not save playlist:", error);
-    setPlaylistMessage("Could not save this playlist. Please try again.", "error");
+    setPlaylistMessage(error.message || "Could not save this playlist. Please try again.", "error");
   } finally {
     savePlaylistButton.disabled = !playlistSelect.value;
   }
