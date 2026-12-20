@@ -56,17 +56,20 @@ function goToPlaylistIndex(index, reason = "playlist navigation") {
   }
 
   const safeIndex = ((index % playlistVideoIds.length) + playlistVideoIds.length) % playlistVideoIds.length;
-  const nextVideoId = playlistVideoIds[safeIndex];
+  const targetVideoId = playlistVideoIds[safeIndex];
   const currentVideoId = getCurrentShortId();
 
-  if (!nextVideoId) return;
+  if (!targetVideoId) return;
 
   lastAllowedIndex = safeIndex;
-  if (currentVideoId === nextVideoId) return;
+  if (currentVideoId === targetVideoId) {
+    isNavigatingToPlaylist = false;
+    return;
+  }
 
   isNavigatingToPlaylist = true;
-  console.log("[Shorts Controller] Opening playlist video:", nextVideoId, "|", reason);
-  window.location.assign(`https://www.youtube.com/shorts/${nextVideoId}`);
+  console.log("[Shorts Controller] Opening playlist video:", targetVideoId, "|", reason);
+  window.location.assign(`https://www.youtube.com/shorts/${targetVideoId}`);
 }
 
 function enforcePlaylistFeed() {
@@ -88,37 +91,49 @@ function enforcePlaylistFeed() {
     return;
   }
 
-  // If the user scrolls/swipes into a random Short, move to the next
-  // playlist item instead of waiting for that item to appear in YouTube's feed.
   const nextIndex = lastAllowedIndex === -1 ? 0 : lastAllowedIndex + 1;
   lastSeenVideoId = currentVideoId;
   goToPlaylistIndex(nextIndex, "outside selected playlist");
 }
 
-function handlePlaylistNext(event) {
+function handlePlaylistNavigation(event) {
   if (!isControllerEnabled || playlistVideoIds.length === 0) return;
 
   const target = event.target instanceof Element ? event.target : null;
-  const nextButton = target?.closest(
+  if (!target) return;
+
+  const nextButton = target.closest(
     "#navigation-button-down button, " +
     "#navigation-button-down [role='button'], " +
     "ytd-shorts-navigation-button[direction='down'] button"
   );
+  const previousButton = target.closest(
+    "#navigation-button-up button, " +
+    "#navigation-button-up [role='button'], " +
+    "ytd-shorts-navigation-button[direction='up'] button"
+  );
 
-  if (!nextButton) return;
+  if (!nextButton && !previousButton) return;
 
   event.preventDefault();
   event.stopPropagation();
   event.stopImmediatePropagation();
 
-  const nextIndex = lastAllowedIndex === -1 ? 0 : lastAllowedIndex + 1;
-  goToPlaylistIndex(nextIndex, "Next button");
+  const direction = nextButton ? 1 : -1;
+  const targetIndex = lastAllowedIndex === -1
+    ? (direction === 1 ? 0 : playlistVideoIds.length - 1)
+    : lastAllowedIndex + direction;
+
+  goToPlaylistIndex(
+    targetIndex,
+    direction === 1 ? "Next button" : "Previous button"
+  );
 }
 
-// Intercept YouTube's Next button so it opens the next saved playlist video.
-document.addEventListener("click", handlePlaylistNext, true);
+// Route both YouTube Shorts navigation buttons through the selected playlist.
+document.addEventListener("click", handlePlaylistNavigation, true);
 
-// Also monitor URL changes so swipe/scroll navigation cannot escape the playlist.
+// Monitor URL changes so swiping into a random Short cannot escape the playlist.
 window.setInterval(() => {
   const currentVideoId = getCurrentShortId();
   if (currentVideoId !== lastSeenVideoId) {
