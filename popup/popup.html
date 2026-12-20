@@ -1,0 +1,41 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>YouTube Shorts Controller</title>
+  <link rel="stylesheet" href="popup.css">
+</head>
+<body>
+  <main class="popup">
+    <header class="header">
+      <div class="brand-icon" aria-hidden="true">▶</div>
+      <div>
+        <h1>Shorts Controller</h1>
+        <p class="subtitle">Your feed, your rules.</p>
+      </div>
+    </header>
+
+    <section class="control-card" aria-live="polite">
+      <div>
+        <p class="eyebrow">EXTENSION STATUS</p>
+        <p id="statusText" class="status-value">Loading…</p>
+      </div>
+      <label class="switch" for="enableToggle">
+        <input id="enableToggle" type="checkbox" aria-label="Enable Shorts Controller">
+        <span class="slider"></span>
+      </label>
+    </section>
+
+    <p id="helpText" class="help-text">
+      Turn it on to use your selected playlist as your Shorts feed.
+    </p>
+
+    <footer class="footer">
+      <span class="status-dot"></span>
+      <span>Stage 1 · Extension setup</span>
+    </footer>
+  </main>
+  <script src="popup.js"></script>
+</body>
+</html>
